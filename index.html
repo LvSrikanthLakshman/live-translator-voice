@@ -66,10 +66,18 @@
     const locale = params.get('locale') || '';
     const returnOrigin = params.get('returnOrigin') || '';
     const token = params.get('token') || '';
-    const allowedReturnOrigins = [
-      'https://script.googleusercontent.com',
-      'https://script.google.com'
-    ];
+    function isAllowedReturnOrigin(value) {
+      try {
+        const url = new URL(value);
+        return url.protocol === 'https:' && url.origin === value && (
+          url.hostname === 'script.google.com' ||
+          url.hostname === 'script.googleusercontent.com' ||
+          url.hostname.endsWith('-script.googleusercontent.com')
+        );
+      } catch (err) {
+        return false;
+      }
+    }
     let recognition = null;
     let lastTranscript = '';
 
@@ -88,7 +96,7 @@
       send('lt-status', { text: message });
     }
 
-    if (!window.opener || !allowedReturnOrigins.includes(returnOrigin) || !token || !locale) {
+    if (!window.opener || !isAllowedReturnOrigin(returnOrigin) || !token || !locale) {
       startButton.disabled = true;
       setStatus('This voice helper was not opened by Live Translator. Close this tab and use the microphone button in the app.');
     } else {
