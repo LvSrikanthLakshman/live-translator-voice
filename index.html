@@ -1,0 +1,196 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Live Translator Voice Typing</title>
+  <style>
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      padding: 24px;
+      color: #202124;
+      background: #f7f8fa;
+      font: 16px Arial, sans-serif;
+    }
+    main {
+      max-width: 540px;
+      margin: 28px auto;
+      padding: 24px;
+      background: #fff;
+      border: 1px solid #dadce0;
+      border-radius: 14px;
+      box-shadow: 0 2px 8px #0000000d;
+    }
+    h1 { margin: 0 0 10px; font-size: 22px; }
+    p { color: #5f6368; line-height: 1.5; }
+    button {
+      width: 100%;
+      margin-top: 10px;
+      padding: 14px;
+      border: 0;
+      border-radius: 8px;
+      color: #fff;
+      background: #1a73e8;
+      font-size: 16px;
+      font-weight: 600;
+      cursor: pointer;
+    }
+    button.secondary { color: #202124; background: #e8eaed; }
+    button:disabled { opacity: .55; cursor: wait; }
+    #status { min-height: 24px; margin-top: 18px; line-height: 1.45; }
+    #transcript {
+      min-height: 120px;
+      margin-top: 14px;
+      padding: 14px;
+      border-radius: 8px;
+      background: #f1f3f4;
+      white-space: pre-wrap;
+      overflow-wrap: anywhere;
+    }
+    @media(max-width: 500px) { body { padding: 10px; } main { padding: 18px; } }
+  </style>
+</head>
+<body>
+  <main>
+    <h1>Live Translator voice typing</h1>
+    <p id="instruction">Start listening, speak your dialogue, then stop. The recognized words will appear in the Translator.</p>
+    <button id="startButton" type="button" onclick="startListening()">🎙 Start listening</button>
+    <button id="stopButton" type="button" class="secondary" onclick="stopListening()" disabled>■ Stop listening</button>
+    <div id="status" role="status" aria-live="polite"></div>
+    <div id="transcript" aria-label="Recognized speech"></div>
+  </main>
+
+  <script>
+    const params = new URLSearchParams(location.search);
+    const locale = params.get('locale') || '';
+    const returnOrigin = params.get('returnOrigin') || '';
+    const token = params.get('token') || '';
+    const allowedReturnOrigins = [
+      'https://script.googleusercontent.com',
+      'https://script.google.com'
+    ];
+    let recognition = null;
+    let lastTranscript = '';
+
+    const statusBox = document.getElementById('status');
+    const transcriptBox = document.getElementById('transcript');
+    const startButton = document.getElementById('startButton');
+    const stopButton = document.getElementById('stopButton');
+
+    function send(type, extra) {
+      if (!window.opener || !returnOrigin || !token) return;
+      window.opener.postMessage(Object.assign({ type, token }, extra || {}), returnOrigin);
+    }
+
+    function setStatus(message) {
+      statusBox.textContent = message;
+      send('lt-status', { text: message });
+    }
+
+    if (!window.opener || !allowedReturnOrigins.includes(returnOrigin) || !token || !locale) {
+      startButton.disabled = true;
+      setStatus('This voice helper was not opened by Live Translator. Close this tab and use the microphone button in the app.');
+    } else {
+      document.getElementById('instruction').textContent =
+        'Recognition language: ' + locale + '. Start listening, speak your dialogue, then stop.';
+      setStatus('Ready. Press Start listening and allow microphone access if Chrome asks.');
+    }
+
+    window.addEventListener('message', event => {
+      if (event.origin !== returnOrigin || event.source !== window.opener) return;
+      const message = event.data || {};
+      if (message.type === 'lt-stop' && message.token === token) stopListening();
+    });
+
+    function startListening() {
+      const SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition;
+      if (!SpeechRecognition) {
+        setStatus('Speech recognition is not supported here. Try the latest Chrome.');
+        return;
+      }
+
+      if (!locale) {
+        setStatus('The selected speech language is missing. Close this window and reopen voice typing from the app.');
+        return;
+      }
+
+      if (recognition) {
+        setStatus('Already listening in ' + locale + '…');
+        return;
+      }
+
+      const instance = new SpeechRecognition();
+      instance.lang = locale;
+      instance.continuous = true;
+      instance.interimResults = true;
+      recognition = instance;
+      lastTranscript = '';
+
+      instance.onstart = () => {
+        startButton.disabled = true;
+        stopButton.disabled = false;
+        setStatus('Listening in ' + locale + '…');
+      };
+
+      instance.onresult = event => {
+        let transcript = '';
+        for (let i = 0; i < event.results.length; i++) {
+          transcript += event.results[i][0].transcript;
+        }
+        lastTranscript = transcript;
+        transcriptBox.textContent = transcript;
+        send('lt-result', { transcript });
+      };
+
+      instance.onerror = event => {
+        const errors = {
+          'not-allowed': 'Microphone access was denied. Allow the microphone for this voice helper page, reload it, and try again.',
+          'service-not-allowed': 'The browser speech service is unavailable or blocked.',
+          'audio-capture': 'No microphone was found. Connect a microphone and try again.',
+          'network': 'Speech recognition needs an internet connection. Check your connection and try again.',
+          'language-not-supported': 'This browser does not support recognition for ' + locale + '.',
+          'no-speech': 'No speech was detected. Speak near the microphone and try again.'
+        };
+        setStatus(errors[event.error] || ('Speech recognition failed: ' + event.error + '.'));
+        if (event.error !== 'no-speech') finishListening();
+      };
+
+      instance.onend = finishListening;
+
+      try {
+        instance.start();
+      } catch (err) {
+        recognition = null;
+        startButton.disabled = false;
+        stopButton.disabled = true;
+        setStatus('Could not start speech recognition. Check microphone permission and try again.');
+      }
+    }
+
+    function stopListening() {
+      if (!recognition) {
+        finishListening();
+        return;
+      }
+      try {
+        recognition.stop();
+        setStatus('Stopping…');
+      } catch (err) {
+        try { recognition.abort(); } catch (ignored) {}
+        finishListening();
+      }
+    }
+
+    function finishListening() {
+      recognition = null;
+      startButton.disabled = false;
+      stopButton.disabled = true;
+      if (lastTranscript) {
+        statusBox.textContent = 'Stopped. The recognized text is in the Translator and can be edited there.';
+        send('lt-status', { text: 'Voice typing stopped.' });
+      }
+    }
+  </script>
+</body>
+</html>
